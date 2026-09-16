@@ -3,7 +3,6 @@
 
 int ble_scan_init(void);
 int ble_scan_open(void);
-void ble_scan_continuous(int cont);
 void ble_scan_close(void);
 void ble_scan_tick(void);
 

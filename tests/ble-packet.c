@@ -28,6 +28,7 @@ int gobius_handle_mfg(const ble_packet_t *packet) { return capture(packet); }
 int ruuvi_handle_mfg(const ble_packet_t *packet) { return capture(packet); }
 int mopeka_handle_mfg(const ble_packet_t *packet) { return capture(packet); }
 int safiery_handle_mfg(const ble_packet_t *packet) { return capture(packet); }
+int senso4s_handle_mfg(const ble_packet_t *packet) { return capture(packet); }
 int victron_handle_mfg(const ble_packet_t *packet) { return capture(packet); }
 int garnet_handle_mfg(const ble_packet_t *packet) { return capture(packet); }
 

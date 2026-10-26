@@ -123,6 +123,7 @@ static void on_key_setting_changed(struct VeItem *droot, struct VeItem *setting,
 struct instant_readout_handler {
 	uint16_t record_type;
 	const struct victron_device *device;
+	veBool (*is_supported)(const uint8_t *buf, int len);
 };
 
 static const struct instant_readout_handler instant_readout_handlers[] = {
@@ -184,7 +185,10 @@ int victron_handle_mfg(const ble_packet_t *packet)
 		record_type = (record_type << 8) | buf[7];
 
 	for (i = 0; i < array_size(instant_readout_handlers); i++) {
-		if (record_type == instant_readout_handlers[i].record_type) {
+		if (record_type == instant_readout_handlers[i].record_type
+		    && (!instant_readout_handlers[i].is_supported
+			|| instant_readout_handlers[i].is_supported(buf, len)))
+		{
 			instant_readout_handler = &instant_readout_handlers[i];
 			break;
 		}

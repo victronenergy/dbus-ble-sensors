@@ -16,6 +16,7 @@ static void tank_setting_changed(struct VeItem *root, struct VeItem *setting,
 				 const void *data);
 static void tank_shape_changed(struct VeItem *root, struct VeItem *setting,
 			       const void *data);
+static void calc_shape_map(struct VeItem *root, struct VeItem *setting);
 
 static struct VeSettingProperties capacity_props = {
 	.type			= VE_FLOAT,
@@ -183,6 +184,7 @@ static void tank_init(struct VeItem *root, const void *data)
 	}
 
 	ble_dbus_add_settings(root, raw_settings, array_size(raw_settings));
+	calc_shape_map(root, veItemByUid(root, "Shape"));
 }
 
 static void tank_update(struct VeItem *root, const void *data)
@@ -257,6 +259,12 @@ static void tank_setting_changed(struct VeItem *root, struct VeItem *setting,
 static void tank_shape_changed(struct VeItem *root, struct VeItem *setting,
 			       const void *data)
 {
+	calc_shape_map(root, setting);
+	tank_setting_changed(root, setting, data);
+}
+
+static void calc_shape_map(struct VeItem *root, struct VeItem *setting)
+{
 	struct tank_data *td = ble_dbus_get_cdata(root);
 	VeVariant shape;
 	const char *map;
@@ -310,13 +318,10 @@ static void tank_shape_changed(struct VeItem *root, struct VeItem *setting,
 	td->shape_map[i][1] = 1;
 	td->shape_map_len = i + 1;
 
-out:
-	tank_setting_changed(root, setting, data);
 	return;
 
 reset:
 	td->shape_map_len = 0;
-	goto out;
 }
 
 const struct dev_class tank_class = {

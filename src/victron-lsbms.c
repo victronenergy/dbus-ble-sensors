@@ -19,6 +19,30 @@ static int xlate_bms_io(struct VeItem *root, VeVariant *val, uint64_t rawval)
 	return 0;
 }
 
+static int lsbms_calc_power(struct VeItem *root, VeVariant *val, uint64_t rawval)
+{
+	struct VeItem *voltage_item = veItemByUid(root, "Dc/0/Voltage");
+	struct VeItem *current_item = veItemByUid(root, "Dc/0/Current");
+	VeVariant voltage_val;
+	VeVariant current_val;
+
+	VE_UNUSED(rawval);
+
+	if (!voltage_item || !current_item)
+		return -1;
+
+	veItemLocalValue(voltage_item, &voltage_val);
+	veItemLocalValue(current_item, &current_val);
+	if (!veVariantIsValid(&voltage_val) || !veVariantIsValid(&current_val))
+		return -1;
+
+	veVariantToFloat(&voltage_val);
+	veVariantToFloat(&current_val);
+	veVariantFloat(val, voltage_val.value.Float * current_val.value.Float);
+
+	return 0;
+}
+
 static const struct reg_info lsbms_adv[] = {
 	{
 		// Error - VE_REG_BMS_ERROR
@@ -60,6 +84,13 @@ static const struct reg_info lsbms_adv[] = {
 		.flags	= REG_FLAG_INVALID,
 		.name	= "Dc/0/Current",
 		.format = &veUnitAmps1Dec,
+	},
+	{
+		.type	= VE_FLOAT,
+		.flags	= REG_FLAG_CALCULATED,
+		.xlate	= lsbms_calc_power,
+		.name	= "Dc/0/Power",
+		.format	= &veUnitWatt,
 	},
 	{
 		// IO status - VE_REG_BMS_IO

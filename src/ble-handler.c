@@ -9,7 +9,7 @@
 
 struct mfg_data_handler {
 	uint16_t id;
-	int (*handler)(const bdaddr_t *addr, const uint8_t *buf, int len, enum data_source source);
+	int (*handler)(const ble_packet_t *packet);
 };
 
 static const struct mfg_data_handler mfg_data_handlers[] = {
@@ -21,8 +21,9 @@ static const struct mfg_data_handler mfg_data_handlers[] = {
 	{ MFG_ID_GARNET,	garnet_handle_mfg },
 };
 
-void ble_handle_name(const bdaddr_t *bdaddr, const uint8_t *buf, int len)
+void ble_handle_name(const ble_packet_t *packet, const uint8_t *buf, int len)
 {
+	const bdaddr_t *bdaddr = &packet->addr;
 	struct VeItem *droot;
 	char name[256];
 	char dev[16];
@@ -42,14 +43,13 @@ void ble_handle_name(const bdaddr_t *bdaddr, const uint8_t *buf, int len)
 	ble_dbus_set_name(droot, name, NAME_ORIG_BLE);
 }
 
-int ble_handle_mfg(const bdaddr_t *bdaddr, uint16_t mfg, const uint8_t *buf, int len,
-		   enum data_source source)
+int ble_handle_mfg(const ble_packet_t *packet)
 {
 	int i;
 
 	for (i = 0; i < array_size(mfg_data_handlers); i++) {
-		if (mfg == mfg_data_handlers[i].id) {
-			if (!mfg_data_handlers[i].handler(bdaddr, buf, len, source))
+		if (packet->mfg_id == mfg_data_handlers[i].id) {
+			if (!mfg_data_handlers[i].handler(packet))
 				break;
 		}
 	}
@@ -57,8 +57,11 @@ int ble_handle_mfg(const bdaddr_t *bdaddr, uint16_t mfg, const uint8_t *buf, int
 	return 0;
 }
 
-int ble_parse_adv(const bdaddr_t *bdaddr, const uint8_t *buf, int len, enum data_source source)
+int ble_parse_adv(const ble_packet_t *packet)
 {
+	const uint8_t *buf = packet->data;
+	int len = packet->len;
+
 	while (len >= 2) {
 		int adlen, adtyp;
 
@@ -74,15 +77,18 @@ int ble_parse_adv(const bdaddr_t *bdaddr, const uint8_t *buf, int len, enum data
 
 		switch (adtyp) {
 		case 0x09:	/* Complete Local Name */
-			ble_handle_name(bdaddr, buf, adlen);
+			ble_handle_name(packet, buf, adlen);
 			break;
 
 		case 0xff:	/* Manufacturer Specific Data */
-			if (adlen > 2)
-				ble_handle_mfg(bdaddr,
-					bt_get_le16(buf),
-					buf + 2, adlen - 2,
-					source);
+			if (adlen > 2) {
+				ble_packet_t mfg_packet = *packet;
+
+				mfg_packet.mfg_id = bt_get_le16(buf);
+				mfg_packet.data = buf + 2;
+				mfg_packet.len = adlen - 2;
+				ble_handle_mfg(&mfg_packet);
+			}
 			break;
 		}
 

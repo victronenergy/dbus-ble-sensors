@@ -135,8 +135,11 @@ static const char *garnet_names[] = {
 	"LPG",
 };
 
-int garnet_handle_mfg(const bdaddr_t *addr, const uint8_t *buf, int len, enum data_source source)
+int garnet_handle_mfg(const ble_packet_t *packet)
 {
+	const bdaddr_t *addr = &packet->addr;
+	const uint8_t *buf = packet->data;
+	int len = packet->len;
 	struct VeItem *droot;
 	char name[32];
 	char dev[20];
@@ -168,7 +171,7 @@ int garnet_handle_mfg(const bdaddr_t *addr, const uint8_t *buf, int len, enum da
 		if (!ble_dbus_is_enabled(droot))
 			continue;
 
-		if (ble_dbus_check_dup(droot, source))
+		if (ble_dbus_check_dup(droot, packet->source))
 			continue;
 
 		ble_dbus_set_regs(droot, buf, len);

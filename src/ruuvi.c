@@ -386,8 +386,11 @@ static const struct dev_info ruuvi_air = {
 	.init		= ruuvi_air_init,
 };
 
-int ruuvi_handle_mfg(const bdaddr_t *addr, const uint8_t *buf, int len, enum data_source source)
+int ruuvi_handle_mfg(const ble_packet_t *packet)
 {
+	const bdaddr_t *addr = &packet->addr;
+	const uint8_t *buf = packet->data;
+	int len = packet->len;
 	const uint8_t *mac = addr->b;
 	const struct dev_info *info;
 	struct VeItem *root;
@@ -429,7 +432,7 @@ int ruuvi_handle_mfg(const bdaddr_t *addr, const uint8_t *buf, int len, enum dat
 	if (!root)
 		return -1;
 
-	if (ble_dbus_check_dup_seq(root, source, seqno))
+	if (ble_dbus_check_dup_seq(root, packet->source, seqno))
 		return 0;
 
 	snprintf(name, sizeof(name), "%s %02X%02X", label, mac[1], mac[0]);

@@ -6,6 +6,6 @@
 
 #include "ble-handler.h"
 
-int gobius_handle_mfg(const bdaddr_t *addr, const uint8_t *buf, int len, enum data_source source);
+int gobius_handle_mfg(const ble_packet_t *packet);
 
 #endif

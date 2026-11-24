@@ -13,6 +13,6 @@ struct victron_device {
 	const char *def_name;
 };
 
-int victron_handle_mfg(const bdaddr_t *addr, const uint8_t *buf, int len, enum data_source source);
+int victron_handle_mfg(const ble_packet_t *packet);
 
 #endif

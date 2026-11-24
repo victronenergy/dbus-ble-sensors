@@ -158,8 +158,11 @@ static int victron_device_init(struct VeItem *droot, const void *data)
 	return 0;
 }
 
-int victron_handle_mfg(const bdaddr_t *addr, const uint8_t *buf, int len, enum data_source source)
+int victron_handle_mfg(const ble_packet_t *packet)
 {
+	const bdaddr_t *addr = &packet->addr;
+	const uint8_t *buf = packet->data;
+	int len = packet->len;
 	int i;
 	uint16_t record_type;
 	char name[24];
@@ -222,7 +225,7 @@ int victron_handle_mfg(const bdaddr_t *addr, const uint8_t *buf, int len, enum d
 		return 0;
 
 	seqnr = (buf[6] << 8) | buf[5];
-	if (ble_dbus_check_dup_seq(droot, source, seqnr))
+	if (ble_dbus_check_dup_seq(droot, packet->source, seqnr))
 		return 0;
 
 	if (record_type < 0xFF00) {

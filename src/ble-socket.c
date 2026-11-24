@@ -59,10 +59,9 @@ static void ble_socket_stop(void)
 
 static void ble_socket_parse(const uint8_t *buf, int len)
 {
-	bdaddr_t bdaddr;
+	ble_packet_t packet = { .source = DATA_SOURCE_GATEWAY };
 	uint8_t version;
 	uint8_t flags;
-	uint16_t mfg_id;
 	uint8_t payload_len;
 	const uint8_t *payload;
 	int offset = 0;
@@ -82,8 +81,8 @@ static void ble_socket_parse(const uint8_t *buf, int len)
 		 * optional fields follow, depending on flags:
 		 *   if flags & BLE_SOCKET_FLAG_RSSI:
 		 *     byte (11+payload length): RSSI (signed)
-		 *   if flags & BLE_SOCKET_FLAG_REPEATER:
-		 *     bytes (12+payload length)..(17+payload length): repeater bdaddr
+		 *   if flags & BLE_SOCKET_FLAG_BRIDGE:
+		 *     bytes (12+payload length)..(17+payload length): bridge bdaddr
 		 *   if flags & BLE_SOCKET_FLAG_NAME:
 		 *     byte (12+payload length) or (18+payload length): name length N
 		 *     bytes (13+payload length)..(12+payload length+N) or
@@ -94,28 +93,35 @@ static void ble_socket_parse(const uint8_t *buf, int len)
 		}
 		flags = buf[1];
 
-		memcpy(&bdaddr, buf + 2, 6);
+		memcpy(&packet.addr, buf + 2, sizeof(packet.addr));
 
-		mfg_id	    = buf[8] | (buf[9] << 8);
+		packet.mfg_id = buf[8] | (buf[9] << 8);
 		payload_len = buf[10];
 		payload	    = buf + 11;
 		offset	    = 11 + payload_len;
 
 		if (len < offset)
 			return;
-		ble_handle_mfg(&bdaddr, mfg_id, payload, payload_len, DATA_SOURCE_GATEWAY);
 
 		if (flags & BLE_SOCKET_FLAG_RSSI) {
 			offset += 1;
 			if (len < offset)
 				return;
+			packet.rssi = (int8_t)buf[offset - 1];
+			packet.has_rssi = true;
 		}
 
-		if (flags & BLE_SOCKET_FLAG_REPEATER) {
+		if (flags & BLE_SOCKET_FLAG_BRIDGE) {
 			offset += 6;
 			if (len < offset)
 				return;
+			memcpy(&packet.source_addr, buf + offset - sizeof(packet.source_addr), sizeof(packet.source_addr));
+			packet.has_source_addr = true;
 		}
+
+		packet.data = payload;
+		packet.len = payload_len;
+		ble_handle_mfg(&packet);
 
 		if (flags & BLE_SOCKET_FLAG_NAME) {
 			offset += 1;
@@ -127,12 +133,12 @@ static void ble_socket_parse(const uint8_t *buf, int len)
 			if (len < offset)
 				return;
 
-			ble_handle_name(&bdaddr, buf + offset - name_len, name_len);
+			ble_handle_name(&packet, buf + offset - name_len, name_len);
 		}
 	} else if (version == 2) {
 		/* Format 2:
 		 * byte 0: version (2)
-		 * bytes 1-6: repeater bdaddr
+		 * bytes 1-6: bridge bdaddr
 		 * bytes 7-12: advertisement bdaddr
 		 * byte 13: rssi (signed), 0x7F means invalid
 		 * bytes 14-...: raw advertisement data (same format as in BLE scan results)
@@ -140,11 +146,17 @@ static void ble_socket_parse(const uint8_t *buf, int len)
 		if (len < BLE_SOCKET_MIN_SIZE_V2) {
 			return;
 		}
-		memcpy(&bdaddr, buf + 7, 6);
+		memcpy(&packet.source_addr, buf + 1, sizeof(packet.source_addr));
+		packet.has_source_addr = true;
+		memcpy(&packet.addr, buf + 7, sizeof(packet.addr));
+		packet.rssi = (int8_t)buf[13];
+		packet.has_rssi = buf[13] != 0x7f;
 		payload_len = len - 14;
 		payload	    = buf + 14;
 
-		ble_parse_adv(&bdaddr, payload, payload_len, DATA_SOURCE_GATEWAY);
+		packet.data = payload;
+		packet.len = payload_len;
+		ble_parse_adv(&packet);
 	}
 }
 

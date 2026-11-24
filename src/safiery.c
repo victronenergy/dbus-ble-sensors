@@ -87,8 +87,11 @@ static const struct dev_info safiery_sensor = {
 	.regs		= safiery_adv,
 };
 
-int safiery_handle_mfg(const bdaddr_t *addr, const uint8_t *buf, int len, enum data_source source)
+int safiery_handle_mfg(const ble_packet_t *packet)
 {
+	const bdaddr_t *addr = &packet->addr;
+	const uint8_t *buf = packet->data;
+	int len = packet->len;
 	struct VeItem *root;
 	const uint8_t *uid = buf + 5;
 	char name[24];
@@ -110,7 +113,7 @@ int safiery_handle_mfg(const bdaddr_t *addr, const uint8_t *buf, int len, enum d
 	if (!root)
 		return -1;
 
-	if (ble_dbus_check_dup(root, source))
+	if (ble_dbus_check_dup(root, packet->source))
 		return 0;
 
 	snprintf(name, sizeof(name), "StarTank %02X:%02X:%02X",

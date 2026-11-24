@@ -88,6 +88,7 @@ static void ble_scan_parse_adv(const uint8_t *msg, int len, int num)
 {
 	while (num-- > 0) {
 		const le_advertising_info *adv;
+		ble_packet_t packet;
 		int size;
 
 		if (len < LE_ADVERTISING_INFO_SIZE)
@@ -100,8 +101,15 @@ static void ble_scan_parse_adv(const uint8_t *msg, int len, int num)
 		if (len < size)
 			return;
 
-		ble_parse_adv(&adv->bdaddr, adv->data, adv->length,
-			      DATA_SOURCE_BLE);
+		packet = (ble_packet_t) {
+			.addr = adv->bdaddr,
+			.source = DATA_SOURCE_BLE,
+			.has_rssi = adv->data[adv->length] != 0x7f,
+			.rssi = (int8_t)adv->data[adv->length],
+			.data = adv->data,
+			.len = adv->length,
+		};
+		ble_parse_adv(&packet);
 
 		msg += size;
 		len -= size;
@@ -112,6 +120,7 @@ static void ble_scan_parse_ext_adv(const uint8_t *msg, int len, int num)
 {
 	while (num-- > 0) {
 		const le_ext_advertising_info *adv;
+		ble_packet_t packet;
 		int size;
 
 		if (len < (int)sizeof(*adv))
@@ -123,8 +132,15 @@ static void ble_scan_parse_ext_adv(const uint8_t *msg, int len, int num)
 		if (len < size)
 			return;
 
-		ble_parse_adv(&adv->bdaddr, adv->data, adv->length,
-			      DATA_SOURCE_BLE);
+		packet = (ble_packet_t) {
+			.addr = adv->bdaddr,
+			.source = DATA_SOURCE_BLE,
+			.has_rssi = adv->rssi != 0x7f,
+			.rssi = adv->rssi,
+			.data = adv->data,
+			.len = adv->length,
+		};
+		ble_parse_adv(&packet);
 
 		msg += size;
 		len -= size;

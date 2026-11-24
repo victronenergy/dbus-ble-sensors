@@ -9,7 +9,7 @@
 
 /* Packet flags */
 #define BLE_SOCKET_FLAG_RSSI	 (1 << 0)
-#define BLE_SOCKET_FLAG_REPEATER (1 << 1)
+#define BLE_SOCKET_FLAG_BRIDGE	 (1 << 1)
 #define BLE_SOCKET_FLAG_NAME	 (1 << 2)
 
 int ble_socket_init(void);

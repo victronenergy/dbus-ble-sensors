@@ -25,7 +25,7 @@ Packet format (v1):
     0       1     Version (0x01)
     1       1     Flags
                                 - bit 0: RSSI present
-                                - bit 1: Repeater MAC present
+                                - bit 1: Bridge MAC present
                                 - bit 2: Name present
     2       6     Sensor BD address
     8       2     Manufacturer ID (little-endian)
@@ -33,14 +33,14 @@ Packet format (v1):
     11      N     Manufacturer data payload
     11+N    ...   Optional fields (in flag order):
                                 - RSSI: 1 byte (int8_t)
-                                - Repeater MAC: 6 bytes
+                                - Bridge MAC: 6 bytes
                                 - Name: 1 byte length + UTF-8 name bytes
 
 Packet format (v2):
     Offset  Size  Description
     ------  ----  -----------
     0       1     Version (0x02)
-    1       6     Repeater BD address
+    1       6     Bridge BD address
     7       6     Advertisement BD address
     13      1     RSSI (int8_t), 0x7F means invalid
     14      ...   Raw BLE advertisement AD structures:
@@ -106,7 +106,7 @@ INTEGER_FIELDS = {
 
 # Packet flags
 FLAG_RSSI = 0x01
-FLAG_REPEATER = 0x02
+FLAG_BRIDGE = 0x02
 FLAG_NAME = 0x04
 
 
@@ -123,7 +123,7 @@ def build_packet_v1(sensor_mac, mfg_id, payload, rssi=None, gw_mac=None, name=No
     if rssi is not None:
         flags |= FLAG_RSSI
     if gw_mac is not None:
-        flags |= FLAG_REPEATER
+        flags |= FLAG_BRIDGE
     if name is not None:
         flags |= FLAG_NAME
 

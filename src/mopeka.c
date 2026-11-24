@@ -303,8 +303,11 @@ static const struct dev_info mopeka_sensor = {
 	.init		= mopeka_init,
 };
 
-int mopeka_handle_mfg(const bdaddr_t *addr, const uint8_t *buf, int len, enum data_source source)
+int mopeka_handle_mfg(const ble_packet_t *packet)
 {
+	const bdaddr_t *addr = &packet->addr;
+	const uint8_t *buf = packet->data;
+	int len = packet->len;
 	struct VeItem *root;
 	const uint8_t *uid = buf + 5;
 	const struct mopeka_model *model;
@@ -334,7 +337,7 @@ int mopeka_handle_mfg(const bdaddr_t *addr, const uint8_t *buf, int len, enum da
 	if (!root)
 		return -1;
 
-	if (ble_dbus_check_dup(root, source))
+	if (ble_dbus_check_dup(root, packet->source))
 		return 0;
 
 	snprintf(name, sizeof(name), "Mopeka %s %02X:%02X:%02X",

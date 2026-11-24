@@ -1,6 +1,8 @@
 #ifndef BLE_HANDLER_H
 #define BLE_HANDLER_H
 
+#include <stdbool.h>
+#include <stdint.h>
 #include <bluetooth/bluetooth.h>
 
 #define MFG_ID_GOBIUS	0x0F53
@@ -17,11 +19,21 @@ enum data_source {
 	DATA_SOURCE_NONE,
 };
 
-int ble_handle_mfg(const bdaddr_t *bdaddr, uint16_t mfg_id, const uint8_t *data, int len,
-		   enum data_source source);
-void ble_handle_name(const bdaddr_t *bdaddr, const uint8_t *buf, int len);
+/* Data is borrowed: raw AD structures during parsing, manufacturer payload during dispatch. */
+typedef struct ble_packet {
+	bdaddr_t addr;
+	enum data_source source;
+	bool has_source_addr;
+	bdaddr_t source_addr;
+	bool has_rssi;
+	int8_t rssi;
+	uint16_t mfg_id;
+	const uint8_t *data;
+	int len;
+} ble_packet_t;
 
-int ble_parse_adv(const bdaddr_t *bdaddr, const uint8_t *buf, int len,
-		  enum data_source source);
+int ble_handle_mfg(const ble_packet_t *packet);
+void ble_handle_name(const ble_packet_t *packet, const uint8_t *buf, int len);
+int ble_parse_adv(const ble_packet_t *packet);
 
 #endif

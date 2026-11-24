@@ -206,6 +206,10 @@ static void free_device_data(struct VeItem *item)
 static void *alloc_item_data(struct VeItem *item, size_t size, VeItemAboutToBeRemoved *fun)
 {
 	void *p = calloc(1, size);
+	if (!p) {
+		fprintf(stderr, "%s: failed to allocate item data\n", veItemId(item));
+		pltExit(1);
+	}
 
 	veItemCtx(item)->ptr = p;
 	veItemSetAboutToRemoved(item, fun);

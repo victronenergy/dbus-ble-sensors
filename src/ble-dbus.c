@@ -19,7 +19,8 @@ struct device {
 	struct VeItem		*ctl;
 	struct VeItem		*settings_cname;
 	const void		*data;
-	uint32_t		last_tick[DATA_SOURCE_NONE];
+	uint64_t		last_seen;
+	uint64_t		last_tick[DATA_SOURCE_NONE];
 	uint32_t		last_seqno;
 	enum data_source	active_source;
 	int			deferred_created;
@@ -53,7 +54,7 @@ static struct VeSettingProperties dedup_window_props = {
 	.max.value.SN32 = 10000,
 };
 
-static int dedup_window_ticks = 2 * TICKS_PER_SEC;
+static uint32_t dedup_window_ticks = 2 * TICKS_PER_SEC;
 
 static const char *data_source_str[] = { "Bluetooth LE", "BLE Bridge", "None" };
 
@@ -371,7 +372,7 @@ static void create_regs(struct VeItem *root)
 }
 
 static struct VeItem *devices;
-static uint32_t tick;
+static uint64_t tick;
 
 static void on_dedup_window_changed(struct VeItem *item)
 {
@@ -712,7 +713,7 @@ out:
 	if (ble_dbus_is_enabled(droot))
 		deferred_create(droot);
 
-	veItemLocalSet(droot, veVariantUn32(&val, tick));
+	get_device(droot)->last_seen = tick;
 
 	return droot;
 }
@@ -1049,11 +1050,10 @@ static void ble_dbus_expire(void)
 
 	while (dev) {
 		struct VeItem *next = veItemNextChild(dev);
-		VeVariant val;
-		uint32_t dev_ticks = veItemLocalValue(dev, &val)->value.UN32;
-		uint32_t age       = tick - dev_ticks;
+		struct device *d = get_device(dev);
+		uint64_t age = tick - d->last_seen;
 
-		ble_dbus_set_int(get_dev_control(dev), "Age", age / TICKS_PER_SEC);
+		ble_dbus_set_int(d->ctl, "Age", age / TICKS_PER_SEC);
 
 		if (age > 1800 * TICKS_PER_SEC) {
 			ble_dbus_delete(dev);

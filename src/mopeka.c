@@ -333,7 +333,7 @@ int mopeka_handle_mfg(const ble_packet_t *packet)
 		 addr->b[5], addr->b[4], addr->b[3],
 		 addr->b[2], addr->b[1], addr->b[0]);
 
-	root = ble_dbus_create(dev, &mopeka_sensor, model);
+	root = ble_dbus_create(dev, &mopeka_sensor, model, packet);
 	if (!root)
 		return -1;
 

@@ -14,10 +14,19 @@
 #include "ble-scan.h"
 #include "task.h"
 
+struct observed_source {
+	struct observed_source *next;
+	uint64_t last_seen;
+	enum data_source type;
+	veBool has_source_addr;
+	bdaddr_t source_addr;
+};
+
 struct device {
 	struct dev_info		info;
 	struct VeItem		*ctl;
 	struct VeItem		*settings_cname;
+	struct observed_source	*sources;
 	const void		*data;
 	uint64_t		last_seen;
 	uint64_t		last_tick[DATA_SOURCE_NONE];
@@ -29,6 +38,8 @@ struct device {
 	enum name_source	dname_source;
 	char			pdata[];
 };
+
+#define SOURCE_TIMEOUT_TICKS	(30 * TICKS_PER_SEC)
 
 const VeVariantUnitFmt veUnitHectoPascal = { 0, "hPa" };
 const VeVariantUnitFmt veUnitG2Dec = { 2, "g" };
@@ -57,6 +68,10 @@ static struct VeSettingProperties dedup_window_props = {
 static uint32_t dedup_window_ticks = 2 * TICKS_PER_SEC;
 
 static const char *data_source_str[] = { "Bluetooth LE", "BLE Bridge", "None" };
+static const char *control_source_str[] = {
+	[DATA_SOURCE_BLE] = "Local",
+	[DATA_SOURCE_GATEWAY] = "Bridge",
+};
 
 static veBool readOnlySetValue(struct VeItem *item, void *ctx, VeVariant *variant)
 {
@@ -196,6 +211,13 @@ static inline struct device *get_device(struct VeItem *root)
 static void free_device_data(struct VeItem *item)
 {
 	struct device *d = get_device(item);
+
+	while (d->sources) {
+		struct observed_source *source = d->sources;
+
+		d->sources = source->next;
+		free(source);
+	}
 
 	for (int i = 0; i < NAME_ORIG_NONE; i++) {
 		veVariantFree(&d->names[i]);
@@ -640,8 +662,10 @@ static int deferred_create(struct VeItem *droot)
 	return 0;
 }
 
+static void record_data_source(struct VeItem *root, const ble_packet_t *packet);
+
 struct VeItem *ble_dbus_create(const char *dev, const struct dev_info *info,
-			       const void *data)
+			       const void *data, const ble_packet_t *packet)
 {
 	struct VeItem *droot;
 	struct VeItem *settings = get_settings();
@@ -677,6 +701,7 @@ struct VeItem *ble_dbus_create(const char *dev, const struct dev_info *info,
 	veItemSetChanged(item, on_enabled_changed);
 	ble_dbus_create_item(dev_ctl, "Age", veVariantSn32(&val, 0), veVariantFmt, &veUnitIndex);
 	ble_dbus_create_item(dev_ctl, "Name", veVariantInvalidType(&val, VE_HEAP_STR), veVariantFmt, &veUnitIndex);
+	ble_dbus_create_str(dev_ctl, "Sources", "");
 	item = ble_dbus_create_item(dev_ctl, "CustomName",
 			veVariantInvalidType(&val, VE_HEAP_STR), veVariantFmt, &veUnitIndex);
 	veItemSetSetter(item, on_customname_set, d->settings_cname);
@@ -710,6 +735,8 @@ struct VeItem *ble_dbus_create(const char *dev, const struct dev_info *info,
 	veItemSendPendingChanges(ctl);
 
 out:
+	record_data_source(droot, packet);
+
 	if (ble_dbus_is_enabled(droot))
 		deferred_create(droot);
 
@@ -977,6 +1004,106 @@ static void set_active_source(struct VeItem *root, enum data_source source)
 	ble_dbus_set_str(root, "Mgmt/Connection", data_source_str[d->active_source]);
 }
 
+static void publish_sources(struct device *d)
+{
+	VeVariant val = { .type.tp = VE_HEAP_STR };
+	struct observed_source *source;
+	size_t size = 1;
+	size_t used = 0;
+	char *buf;
+
+	for (source = d->sources; source; source = source->next) {
+		size += strlen(control_source_str[source->type]) + 2;
+		if (source->has_source_addr)
+			size += sizeof(" (00:00:00:00:00:00)") - 1;
+	}
+
+	buf = malloc(size);
+	if (!buf) {
+		fprintf(stderr, "%s: failed to allocate control Sources value\n", veItemId(d->ctl));
+		pltExit(1);
+	}
+
+	buf[0] = '\0';
+	for (source = d->sources; source; source = source->next) {
+		used += snprintf(buf + used, size - used, "%s%s", used ? ", " : "",
+				 control_source_str[source->type]);
+		if (source->has_source_addr) {
+			char address[18];
+
+			ba2str(&source->source_addr, address);
+			used += snprintf(buf + used, size - used, " (%s)", address);
+		}
+	}
+
+	val.value.Ptr = buf;
+	if (ble_dbus_set_item(d->ctl, "Sources", &val) < 0) {
+		veVariantFree(&val);
+		fprintf(stderr, "%s: failed to update control Sources value\n", veItemId(d->ctl));
+		pltExit(1);
+	}
+}
+
+static void record_data_source(struct VeItem *root, const ble_packet_t *packet)
+{
+	struct device *d = get_device(root);
+	enum data_source type = packet->source;
+	const bdaddr_t *source_addr = &packet->source_addr;
+	struct observed_source **link = &d->sources;
+	struct observed_source *source;
+	veBool has_source_addr = packet->has_source_addr;
+
+	if (type != DATA_SOURCE_BLE && type != DATA_SOURCE_GATEWAY) {
+		fprintf(stderr, "%s: invalid data source %d\n", veItemId(root), type);
+		return;
+	}
+
+	while ((source = *link)) {
+		if (source->type == type && source->has_source_addr == has_source_addr &&
+		    (!has_source_addr || !bacmp(&source->source_addr, source_addr))) {
+			source->last_seen = tick;
+			return;
+		}
+		link = &source->next;
+	}
+
+	source = calloc(1, sizeof(*source));
+	if (!source) {
+		fprintf(stderr, "%s: failed to record data source\n", veItemId(root));
+		pltExit(1);
+	}
+
+	source->type = type;
+	source->last_seen = tick;
+	source->has_source_addr = has_source_addr;
+	if (has_source_addr)
+		bacpy(&source->source_addr, source_addr);
+	*link = source;
+
+	publish_sources(d);
+	veItemSendPendingChanges(d->ctl);
+}
+
+static void expire_sources(struct device *d)
+{
+	struct observed_source **link = &d->sources;
+	struct observed_source *source;
+	veBool changed = veFalse;
+
+	while ((source = *link)) {
+		if (tick - source->last_seen >= SOURCE_TIMEOUT_TICKS) {
+			*link = source->next;
+			free(source);
+			changed = veTrue;
+		} else {
+			link = &source->next;
+		}
+	}
+
+	if (changed)
+		publish_sources(d);
+}
+
 veBool ble_dbus_check_dup(struct VeItem *root, enum data_source source)
 {
 	struct device *d = get_device(root);
@@ -1053,6 +1180,7 @@ static void ble_dbus_expire(void)
 		struct device *d = get_device(dev);
 		uint64_t age = tick - d->last_seen;
 
+		expire_sources(d);
 		ble_dbus_set_int(d->ctl, "Age", age / TICKS_PER_SEC);
 
 		if (age > 1800 * TICKS_PER_SEC) {

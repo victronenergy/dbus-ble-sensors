@@ -428,7 +428,7 @@ int ruuvi_handle_mfg(const ble_packet_t *packet)
 	snprintf(dev, sizeof(dev), "%02x%02x%02x%02x%02x%02x",
 		 mac[5], mac[4], mac[3], mac[2], mac[1], mac[0]);
 
-	root = ble_dbus_create(dev, info, NULL);
+	root = ble_dbus_create(dev, info, NULL, packet);
 	if (!root)
 		return -1;
 

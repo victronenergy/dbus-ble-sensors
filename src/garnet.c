@@ -162,7 +162,7 @@ int garnet_handle_mfg(const ble_packet_t *packet)
 			 garnet_names[i]);
 
 		droot = ble_dbus_create(dev, &garnet_sensor[i],
-					&garnet_tank_info[i]);
+					&garnet_tank_info[i], packet);
 		if (!droot)
 			return -1;
 

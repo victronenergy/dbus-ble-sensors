@@ -214,7 +214,7 @@ int victron_handle_mfg(const ble_packet_t *packet)
 	info.dev_prefix = victron_device == &solarsense_victron_device ? "solarsense_" : "victron_";
 	snprintf(dev, sizeof(dev), "%02x%02x%02x%02x%02x%02x", addr->b[5], addr->b[4], addr->b[3],
 		 addr->b[2], addr->b[1], addr->b[0]);
-	droot = ble_dbus_create(dev, &info, instant_readout_handler);
+	droot = ble_dbus_create(dev, &info, instant_readout_handler, packet);
 	if (!droot)
 		return -1;
 

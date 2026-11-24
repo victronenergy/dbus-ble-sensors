@@ -10,6 +10,8 @@ static ble_packet_t received[4];
 static uint8_t payloads[4][128];
 static int received_count;
 static char received_name[256];
+static char interface_address[18];
+static int interface_invalidated;
 
 static int capture(const ble_packet_t *packet)
 {
@@ -42,6 +44,26 @@ int ble_dbus_set_name(struct VeItem *root, const char *name, enum name_source so
 	snprintf(received_name, sizeof(received_name), "%s", name);
 	return 0;
 }
+
+int ble_dbus_add_interface(const char *name, const char *addr)
+{
+	assert(!strcmp(name, "hci0"));
+	snprintf(interface_address, sizeof(interface_address), "%s", addr);
+	return 0;
+}
+
+int ble_dbus_invalidate_interface(const char *name)
+{
+	assert(!strcmp(name, "hci0"));
+	interface_invalidated++;
+	return 0;
+}
+
+struct VeItem *get_control(void) { return (struct VeItem *)received; }
+void veItemSendPendingChanges(struct VeItem *item) { (void)item; }
+#if CFG_WITH_LOG_PROTO
+void logI(const char *module, const char *format, ...) { (void)module; (void)format; }
+#endif
 
 static void reset_capture(void)
 {
@@ -136,18 +158,24 @@ static void test_local_scan(void)
 	le_advertising_info *adv = (le_advertising_info *)legacy;
 	le_ext_advertising_info *ext = (le_ext_advertising_info *)extended;
 	const uint8_t addr[] = { 1, 2, 3, 4, 5, 6 };
+	const uint8_t source_addr[] = { 12, 11, 10, 9, 8, 7 };
 	const uint8_t data[] = { 5, 0xff, 0x99, 0x04, 0x12, 0x34 };
+	struct hci_device dev = { .name = "hci0" };
+
+	ble_scan_set_address(&dev, "07:08:09:0A:0B:0C");
+	assert(dev.has_source_addr);
+	assert(!memcmp(&dev.source_addr, source_addr, sizeof(source_addr)));
 
 	memcpy(&adv->bdaddr, addr, 6);
 	adv->length = sizeof(data);
 	memcpy(adv->data, data, sizeof(data));
 	adv->data[sizeof(data)] = (uint8_t)-55;
 	reset_capture();
-	ble_scan_parse_adv(legacy, sizeof(legacy), 1);
+	ble_scan_parse_adv(&dev, legacy, sizeof(legacy), 1);
 	assert(received_count == 1);
-	check_packet(&received[0], DATA_SOURCE_BLE, addr, NULL, -55);
+	check_packet(&received[0], DATA_SOURCE_BLE, addr, source_addr, -55);
 	reset_capture();
-	ble_scan_parse_adv(legacy, sizeof(legacy) - 1, 1);
+	ble_scan_parse_adv(&dev, legacy, sizeof(legacy) - 1, 1);
 	assert(received_count == 0);
 
 	memcpy(&ext->bdaddr, addr, 6);
@@ -155,12 +183,70 @@ static void test_local_scan(void)
 	ext->rssi = 0x7f;
 	memcpy(ext->data, data, sizeof(data));
 	reset_capture();
-	ble_scan_parse_ext_adv(extended, sizeof(extended), 1);
+	ble_scan_parse_ext_adv(&dev, extended, sizeof(extended), 1);
 	assert(received_count == 1);
-	check_packet(&received[0], DATA_SOURCE_BLE, addr, NULL, 127);
+	check_packet(&received[0], DATA_SOURCE_BLE, addr, source_addr, 127);
 	reset_capture();
-	ble_scan_parse_ext_adv(extended, sizeof(extended) - 1, 1);
+	ble_scan_parse_ext_adv(&dev, extended, sizeof(extended) - 1, 1);
 	assert(received_count == 0);
+
+	ble_scan_set_address(&dev, "invalid");
+	assert(!dev.has_source_addr);
+	reset_capture();
+	ble_scan_parse_adv(&dev, legacy, sizeof(legacy), 1);
+	assert(received_count == 1);
+	check_packet(&received[0], DATA_SOURCE_BLE, addr, NULL, -55);
+
+	ble_scan_set_address(&dev, "01:02:03:04:05:06");
+	assert(dev.has_source_addr);
+	ble_scan_set_address(&dev, NULL);
+	assert(!dev.has_source_addr);
+}
+
+static void test_adapter_address_changes(void)
+{
+	struct hci_device *dev = &devices[0];
+	const char *iface = BLUEZ_ADAPTER_IFACE;
+	const char *address = "11:22:33:44:55:66";
+	const char *property = "Address";
+	DBusMessage *msg;
+	DBusMessageIter iter, changed, invalidated;
+	bdaddr_t expected;
+
+	dev->dev_id = 0;
+	dev->discovering = 1;
+	strcpy(dev->path, "/org/bluez/hci0");
+	strcpy(dev->name, "hci0");
+	ble_scan_set_address(dev, "01:02:03:04:05:06");
+
+	msg = dbus_message_new_signal(dev->path, PROPS_IFACE, "PropertiesChanged");
+	assert(msg);
+	dbus_message_iter_init_append(msg, &iter);
+	assert(dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &iface));
+	assert(dbus_message_iter_open_container(&iter, DBUS_TYPE_ARRAY, "{sv}", &changed));
+	ble_scan_append_dict_str(&changed, property, address);
+	assert(dbus_message_iter_close_container(&iter, &changed));
+	assert(dbus_message_iter_open_container(&iter, DBUS_TYPE_ARRAY, "s", &invalidated));
+	assert(dbus_message_iter_close_container(&iter, &invalidated));
+	on_properties_changed(msg);
+	dbus_message_unref(msg);
+	assert(str2ba(address, &expected) == 0);
+	assert(dev->has_source_addr && !bacmp(&dev->source_addr, &expected));
+	assert(!strcmp(interface_address, address));
+
+	msg = dbus_message_new_signal(dev->path, PROPS_IFACE, "PropertiesChanged");
+	assert(msg);
+	dbus_message_iter_init_append(msg, &iter);
+	assert(dbus_message_iter_append_basic(&iter, DBUS_TYPE_STRING, &iface));
+	assert(dbus_message_iter_open_container(&iter, DBUS_TYPE_ARRAY, "{sv}", &changed));
+	assert(dbus_message_iter_close_container(&iter, &changed));
+	assert(dbus_message_iter_open_container(&iter, DBUS_TYPE_ARRAY, "s", &invalidated));
+	assert(dbus_message_iter_append_basic(&invalidated, DBUS_TYPE_STRING, &property));
+	assert(dbus_message_iter_close_container(&iter, &invalidated));
+	on_properties_changed(msg);
+	dbus_message_unref(msg);
+	assert(!dev->has_source_addr);
+	assert(interface_invalidated == 1);
 }
 
 int main(void)
@@ -168,5 +254,6 @@ int main(void)
 	test_gateway_v1();
 	test_gateway_v2();
 	test_local_scan();
+	test_adapter_address_changes();
 	return 0;
 }

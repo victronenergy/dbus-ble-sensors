@@ -67,6 +67,8 @@ struct hci_device {
 	uint16_t dev_id;
 	int sock;
 	int discovering;
+	bool has_source_addr;
+	bdaddr_t source_addr;
 	char path[PATH_SIZE];
 	char name[NAME_SIZE];
 	struct event *ev;
@@ -84,7 +86,7 @@ static struct VeSettingProperties ble_enabled_props = {
 	.max.value.SN32 = 1,
 };
 
-static void ble_scan_parse_adv(const uint8_t *msg, int len, int num)
+static void ble_scan_parse_adv(const struct hci_device *dev, const uint8_t *msg, int len, int num)
 {
 	while (num-- > 0) {
 		const le_advertising_info *adv;
@@ -104,6 +106,8 @@ static void ble_scan_parse_adv(const uint8_t *msg, int len, int num)
 		packet = (ble_packet_t) {
 			.addr = adv->bdaddr,
 			.source = DATA_SOURCE_BLE,
+			.has_source_addr = dev->has_source_addr,
+			.source_addr = dev->source_addr,
 			.has_rssi = adv->data[adv->length] != 0x7f,
 			.rssi = (int8_t)adv->data[adv->length],
 			.data = adv->data,
@@ -116,7 +120,7 @@ static void ble_scan_parse_adv(const uint8_t *msg, int len, int num)
 	}
 }
 
-static void ble_scan_parse_ext_adv(const uint8_t *msg, int len, int num)
+static void ble_scan_parse_ext_adv(const struct hci_device *dev, const uint8_t *msg, int len, int num)
 {
 	while (num-- > 0) {
 		const le_ext_advertising_info *adv;
@@ -135,6 +139,8 @@ static void ble_scan_parse_ext_adv(const uint8_t *msg, int len, int num)
 		packet = (ble_packet_t) {
 			.addr = adv->bdaddr,
 			.source = DATA_SOURCE_BLE,
+			.has_source_addr = dev->has_source_addr,
+			.source_addr = dev->source_addr,
 			.has_rssi = adv->rssi != 0x7f,
 			.rssi = adv->rssi,
 			.data = adv->data,
@@ -387,6 +393,7 @@ static void ble_scan_close_dev(struct hci_device *dev)
 
 	dev->path[0] = '\0';
 	dev->dev_id  = HCI_DEV_NONE;
+	dev->has_source_addr = false;
 }
 
 static void on_dev_socket_readable(evutil_socket_t fd, short events, void *ctx)
@@ -447,9 +454,9 @@ static void on_dev_socket_readable(evutil_socket_t fd, short events, void *ctx)
 			continue;
 
 		if (mev->subevent == EVT_LE_ADVERTISING_REPORT)
-			ble_scan_parse_adv(msg, len, num);
+			ble_scan_parse_adv(dev, msg, len, num);
 		else if (mev->subevent == EVT_LE_EXT_ADVERTISING_REPORT)
-			ble_scan_parse_ext_adv(msg, len, num);
+			ble_scan_parse_ext_adv(dev, msg, len, num);
 	}
 }
 
@@ -585,6 +592,20 @@ static int ble_scan_get_bool_prop(const DBusMessageIter *props, const char *name
 	return -1;
 }
 
+static void ble_scan_set_address(struct hci_device *dev, const char *addr)
+{
+	dev->has_source_addr = false;
+	memset(&dev->source_addr, 0, sizeof(dev->source_addr));
+	if (!addr)
+		return;
+
+	if (str2ba(addr, &dev->source_addr) < 0) {
+		fprintf(stderr, "%s: invalid adapter address %s\n", dev->name, addr);
+		return;
+	}
+	dev->has_source_addr = true;
+}
+
 static void ble_scan_open_dev(const char *path, const DBusMessageIter *props)
 {
 	struct hci_device *dev;
@@ -619,6 +640,7 @@ static void ble_scan_open_dev(const char *path, const DBusMessageIter *props)
 	dev->dev_id = id;
 	snprintf(dev->path, sizeof(dev->path), "%s", path);
 	snprintf(dev->name, sizeof(dev->name), "hci%u", id);
+	ble_scan_set_address(dev, addr);
 
 	if (ble_scan_open_sock(dev) < 0) {
 		ble_scan_close_dev(dev);
@@ -804,6 +826,7 @@ static void on_properties_changed(DBusMessage *msg)
 {
 	struct hci_device *dev = ble_scan_find_dev(dbus_message_get_path(msg));
 	DBusMessageIter iter, props;
+	const char *addr;
 
 	if (!dev)
 		return;
@@ -817,6 +840,30 @@ static void on_properties_changed(DBusMessage *msg)
 		return;
 
 	dbus_message_iter_recurse(&iter, &props);
+
+	addr = ble_scan_get_str_prop(&props, "Address");
+	if (addr) {
+		ble_scan_set_address(dev, addr);
+		ble_dbus_add_interface(dev->name, addr);
+		veItemSendPendingChanges(get_control());
+	} else if (dbus_message_iter_next(&iter) &&
+		   dbus_message_iter_get_arg_type(&iter) == DBUS_TYPE_ARRAY) {
+		DBusMessageIter invalidated;
+
+		dbus_message_iter_recurse(&iter, &invalidated);
+		while (dbus_message_iter_get_arg_type(&invalidated) == DBUS_TYPE_STRING) {
+			const char *name;
+
+			dbus_message_iter_get_basic(&invalidated, &name);
+			if (!strcmp(name, "Address")) {
+				ble_scan_set_address(dev, NULL);
+				ble_dbus_invalidate_interface(dev->name);
+				veItemSendPendingChanges(get_control());
+				break;
+			}
+			dbus_message_iter_next(&invalidated);
+		}
+	}
 
 	if (ble_scan_get_bool_prop(&props, "Discovering") == 0) {
 		logI(MODULE, "%s: bluez stopped discovering", dev->name);

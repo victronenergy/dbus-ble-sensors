@@ -194,11 +194,56 @@ static void test_bridge_sources(void)
 	}
 }
 
+static void test_local_sources(void)
+{
+	struct VeItem *item = (struct VeItem *)&item_context;
+	struct device device = { .ctl = item };
+	ble_packet_t packet = {
+		.source = DATA_SOURCE_BLE,
+		.has_source_addr = true,
+		.source_addr = { .b = { 1, 2, 3, 4, 5, 6 } },
+	};
+
+	fail_alloc = 0;
+	item_context.ptr = &device;
+	publish_count = 0;
+	tick = 0;
+	record_data_source(item, &packet);
+	assert(!strcmp(published, "Local (06:05:04:03:02:01)"));
+	record_data_source(item, &packet);
+	assert(publish_count == 1);
+
+	tick = 4 * TICKS_PER_SEC;
+	packet.source_addr.b[0] = 7;
+	record_data_source(item, &packet);
+	assert(!strcmp(published, "Local (06:05:04:03:02:01), Local (06:05:04:03:02:07)"));
+
+	packet.source = DATA_SOURCE_GATEWAY;
+	record_data_source(item, &packet);
+	assert(!strcmp(published, "Local (06:05:04:03:02:01), Local (06:05:04:03:02:07), Bridge (06:05:04:03:02:07)"));
+
+	tick = SOURCE_TIMEOUT_TICKS;
+	expire_sources(&device);
+	assert(!strcmp(published, "Local (06:05:04:03:02:07), Bridge (06:05:04:03:02:07)"));
+
+	packet.source = DATA_SOURCE_BLE;
+	packet.has_source_addr = false;
+	record_data_source(item, &packet);
+	assert(!strcmp(published, "Local (06:05:04:03:02:07), Bridge (06:05:04:03:02:07), Local"));
+
+	while (device.sources) {
+		struct observed_source *source = device.sources;
+		device.sources = source->next;
+		free(source);
+	}
+}
+
 int main(void)
 {
 	for (int i = 0; i < 4; i++)
 		test_failure(i);
 	test_expiry();
 	test_bridge_sources();
+	test_local_sources();
 	return 0;
 }

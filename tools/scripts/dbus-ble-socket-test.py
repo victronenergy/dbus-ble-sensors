@@ -6,6 +6,7 @@ Test script for sending BLE sensor data via UDP socket.
 import argparse
 import base64
 import json
+import math
 import socket
 import ssl
 import struct
@@ -176,6 +177,48 @@ def build_ruuvi_example(seqnr):
     )
     return {
         'sensor_mac': 'AA:BB:CC:DD:EE:01',
+        'mfg_id': MFG_ID_RUUVI,
+        'payload': payload,
+        'rssi': -65,
+    }
+
+
+def build_ruuvi_air(temp_c, humidity_pct, pressure_hpa, pm25_ugm3, co2_ppm,
+                    voc_index, nox_index, luminosity_lux, seqnr):
+    """Build Ruuvi Air format 6 payload."""
+    payload = bytearray(20)
+    payload[0] = 6
+    struct.pack_into('>h', payload, 1, int(temp_c * 200))  # Temperature
+    struct.pack_into('>H', payload, 3, int(humidity_pct * 400))  # Humidity
+    pressure = int((pressure_hpa - 500) * 100)
+    struct.pack_into('>H', payload, 5, pressure)
+    struct.pack_into('>H', payload, 7, int(pm25_ugm3 * 10))  # PM2.5
+    struct.pack_into('>H', payload, 9, co2_ppm)  # CO2
+    payload[11] = voc_index >> 1
+    payload[12] = nox_index >> 1
+    # Inverse of the format-6 logarithmic luminosity conversion.
+    payload[13] = round(math.log2(luminosity_lux + 1) * 254 / 16)
+    payload[15] = seqnr & 0xff
+    payload[16] = ((voc_index & 1) << 6) | ((nox_index & 1) << 7)
+
+    return bytes(payload)
+
+
+def build_ruuvi_air_example(seqnr):
+    """Build example Ruuvi Air sensor reading."""
+    payload = build_ruuvi_air(
+        temp_c=22.5,
+        humidity_pct=45.0,
+        pressure_hpa=1013.25,
+        pm25_ugm3=8.0,
+        co2_ppm=650,
+        voc_index=100,
+        nox_index=20,
+        luminosity_lux=0.0,
+        seqnr=seqnr
+    )
+    return {
+        'sensor_mac': 'AA:BB:CC:DD:EE:03',
         'mfg_id': MFG_ID_RUUVI,
         'payload': payload,
         'rssi': -65,
@@ -525,7 +568,7 @@ def main():
                         help='Manufacturer ID (hex or decimal)')
     parser.add_argument('--mfg-data', help='Manufacturer data as hex string')
     parser.add_argument('--name', type=str, default=None, help='Device name')
-    parser.add_argument('--example', choices=['ruuvi', 'solarsense', 'garnet_soul'],
+    parser.add_argument('--example', choices=['ruuvi', 'ruuvi-air', 'solarsense', 'garnet_soul'],
                         help='Send example data')
     parser.add_argument('--rssi', type=int, help='RSSI value (-127 to 126)')
     parser.add_argument('--gw-mac', default=None, help='Gateway MAC address')
@@ -578,6 +621,13 @@ def main():
             send_example(sock, addr, args.transport, post_url, args.packet_version,
                          args.gw_mac, http_poster,
                          build_ruuvi_example(s), name_override=name)
+    elif args.example == 'ruuvi-air':
+        interval = args.interval if args.interval is not None else 1.0
+        seqnr_repeat = args.seqnr_repeat if args.seqnr_repeat is not None else 1
+        def f(s):
+            send_example(sock, addr, args.transport, post_url, args.packet_version,
+                         args.gw_mac, http_poster,
+                         build_ruuvi_air_example(s), name_override=name)
     elif args.example == 'solarsense':
         interval = args.interval if args.interval is not None else 0.16
         seqnr_repeat = args.seqnr_repeat if args.seqnr_repeat is not None else 7
@@ -612,6 +662,8 @@ def main():
         print("    ./ble-socket-test.py --example ruuvi")
         print("  Send Ruuvi example as V2 packet:")
         print("    ./ble-socket-test.py --example ruuvi --packet-version 2")
+        print("  Send Ruuvi Air example:")
+        print("    ./ble-socket-test.py --example ruuvi-air")
         print("  Post Ruuvi example to GX over HTTP:")
         print("    ./ble-socket-test.py  --example ruuvi --transport http --host 192.168.1.50")
         print("  Create a token for use with --token:")

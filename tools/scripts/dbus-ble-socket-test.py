@@ -57,6 +57,53 @@ MFG_ID_SAFIERY = 0x0067
 MFG_ID_SOLARSENSE = 0x02E1
 MFG_ID_GARNET = 0x0CC0
 
+EXAMPLE_DEFAULTS = {
+    'ruuvi': {
+        'temp_c': 22.5,
+        'humidity_pct': 45.0,
+        'pressure_hpa': 1013.25,
+        'battery_v': 2.95,
+    },
+    'ruuvi-air': {
+        'temp_c': 22.5,
+        'humidity_pct': 45.0,
+        'pressure_hpa': 1013.25,
+        'pm25_ugm3': 8.0,
+        'co2_ppm': 650,
+        'voc_index': 100,
+        'nox_index': 20,
+        'luminosity_lux': 0.0,
+    },
+    'solarsense': {
+        'power_w': 5000,
+        'yield_kwh': 12.5,
+        'irradiance_wm2': 850.0,
+        'cell_temp_c': 45.0,
+        'battery_v': 3.1,
+    },
+    'garnet_soul': {
+        'serial': 0x00489,
+        'fresh1': 22,
+        'grey1': 45,
+        'black1': None,
+        'fresh2': None,
+        'grey2': None,
+        'black2': None,
+        'galley': None,
+        'lpg': None,
+        'battery_v': 13.6,
+    },
+}
+
+GARNET_TANK_FIELDS = {
+    'fresh1', 'grey1', 'black1', 'fresh2', 'grey2', 'black2', 'galley', 'lpg',
+}
+INTEGER_FIELDS = {
+    'ruuvi-air': {'co2_ppm', 'voc_index', 'nox_index'},
+    'solarsense': {'power_w'},
+    'garnet_soul': {'serial'} | GARNET_TANK_FIELDS,
+}
+
 # Packet flags
 FLAG_RSSI = 0x01
 FLAG_REPEATER = 0x02
@@ -139,6 +186,60 @@ def build_packet(version, sensor_mac, mfg_id, payload, rssi=None, gw_mac=None, n
     raise ValueError(f"Unsupported packet version: {version}")
 
 
+def parse_example_values(value_spec, example):
+    """Parse comma-separated FIELD:VALUE overrides for a built-in example."""
+    if example is None:
+        raise ValueError("--values requires --example")
+
+    fields = EXAMPLE_DEFAULTS[example]
+    values = {}
+    for item in value_spec.split(','):
+        field, separator, raw_value = item.partition(':')
+        field = field.strip()
+        raw_value = raw_value.strip()
+        if not separator or not field or not raw_value:
+            raise ValueError(f"Invalid field override {item!r}; expected FIELD:VALUE")
+        if field not in fields:
+            valid_fields = ', '.join(fields)
+            raise ValueError(
+                f"Unknown field {field!r} for {example}; valid fields: {valid_fields}")
+        if field in values:
+            raise ValueError(f"Field {field!r} was specified more than once")
+
+        if raw_value.lower() in ('none', 'null'):
+            if example != 'garnet_soul' or field not in GARNET_TANK_FIELDS:
+                raise ValueError(f"Field {field!r} does not accept a missing value")
+            values[field] = None
+            continue
+
+        try:
+            number = float(raw_value)
+        except ValueError:
+            raise ValueError(f"Invalid numeric value for {field!r}: {raw_value!r}") from None
+        if not math.isfinite(number):
+            raise ValueError(f"Value for {field!r} must be finite")
+        if field in INTEGER_FIELDS.get(example, set()) and not number.is_integer():
+            raise ValueError(f"Field {field!r} requires an integer value")
+        if example == 'garnet_soul':
+            if field in GARNET_TANK_FIELDS and not 0 <= number <= 100:
+                raise ValueError(f"Field {field!r} must be between 0 and 100")
+            if field == 'serial' and not 0 <= number <= 0xffffff:
+                raise ValueError("Field 'serial' must be between 0 and 16777215")
+        if example == 'ruuvi-air':
+            if field in ('voc_index', 'nox_index') and not 0 <= number <= 510:
+                raise ValueError(f"Field {field!r} must be between 0 and 510")
+            if field == 'luminosity_lux' and not 0 <= number <= 65535:
+                raise ValueError("Field 'luminosity_lux' must be between 0 and 65535")
+        values[field] = int(number) if number.is_integer() else number
+
+    return values
+
+
+def example_values(example, overrides):
+    """Return example defaults with user-specified fields applied."""
+    return {**EXAMPLE_DEFAULTS[example], **overrides}
+
+
 def build_ruuvi_rawv2(temp_c, humidity_pct, pressure_hpa, battery_v, seqnr):
     """Build Ruuvi RAWv2 (format 5) payload."""
     # Temperature: value * 200
@@ -166,13 +267,14 @@ def build_ruuvi_rawv2(temp_c, humidity_pct, pressure_hpa, battery_v, seqnr):
     return payload
 
 
-def build_ruuvi_example(seqnr):
+def build_ruuvi_example(seqnr, values=None):
     """Build example Ruuvi sensor reading."""
+    values = example_values('ruuvi', values or {})
     payload = build_ruuvi_rawv2(
-        temp_c=22.5,
-        humidity_pct=45.0,
-        pressure_hpa=1013.25,
-        battery_v=2.95,
+        temp_c=values['temp_c'],
+        humidity_pct=values['humidity_pct'],
+        pressure_hpa=values['pressure_hpa'],
+        battery_v=values['battery_v'],
         seqnr=seqnr
     )
     return {
@@ -204,17 +306,18 @@ def build_ruuvi_air(temp_c, humidity_pct, pressure_hpa, pm25_ugm3, co2_ppm,
     return bytes(payload)
 
 
-def build_ruuvi_air_example(seqnr):
+def build_ruuvi_air_example(seqnr, values=None):
     """Build example Ruuvi Air sensor reading."""
+    values = example_values('ruuvi-air', values or {})
     payload = build_ruuvi_air(
-        temp_c=22.5,
-        humidity_pct=45.0,
-        pressure_hpa=1013.25,
-        pm25_ugm3=8.0,
-        co2_ppm=650,
-        voc_index=100,
-        nox_index=20,
-        luminosity_lux=0.0,
+        temp_c=values['temp_c'],
+        humidity_pct=values['humidity_pct'],
+        pressure_hpa=values['pressure_hpa'],
+        pm25_ugm3=values['pm25_ugm3'],
+        co2_ppm=values['co2_ppm'],
+        voc_index=values['voc_index'],
+        nox_index=values['nox_index'],
+        luminosity_lux=values['luminosity_lux'],
         seqnr=seqnr
     )
     return {
@@ -302,14 +405,15 @@ def build_solarsense(power_w, yield_kwh, irradiance_wm2, cell_temp_c, battery_v,
     return bytes(payload)
 
 
-def build_solarsense_example(seqnr):
+def build_solarsense_example(seqnr, values=None):
     """Build example SolarSense sensor reading."""
+    values = example_values('solarsense', values or {})
     payload = build_solarsense(
-        power_w=5000,           # 5kW installation
-        yield_kwh=12.5,         # 12.5 kWh today
-        irradiance_wm2=850.0,   # 850 W/m2
-        cell_temp_c=45.0,       # 45°C cell temperature
-        battery_v=3.1,          # 3.1V battery
+        power_w=values['power_w'],
+        yield_kwh=values['yield_kwh'],
+        irradiance_wm2=values['irradiance_wm2'],
+        cell_temp_c=values['cell_temp_c'],
+        battery_v=values['battery_v'],
         nonce=seqnr
     )
     return {
@@ -320,21 +424,22 @@ def build_solarsense_example(seqnr):
     }
 
 
-def build_garnet(fresh1, grey1, black1, fresh2, grey2, black2, galley, lpg, battery_v):
+def build_garnet(serial, fresh1, grey1, black1, fresh2, grey2, black2, galley,
+                 lpg, battery_v):
     payload = bytearray(14)
 
-    payload[0] = 0x89
-    payload[1] = 0x04
-    payload[2] = 0x00
+    payload[0] = serial & 0xff
+    payload[1] = (serial >> 8) & 0xff
+    payload[2] = (serial >> 16) & 0xff
 
-    payload[3] = fresh1 if fresh1 is not None else 110
-    payload[4] = grey1 if grey1 is not None else 110
-    payload[5] = black1 if black1 is not None else 110
-    payload[6] = fresh2 if fresh2 is not None else 110
-    payload[7] = grey2 if grey2 is not None else 110
-    payload[8] = black2 if black2 is not None else 110
-    payload[9] = galley if galley is not None else 110
-    payload[10] = lpg if lpg is not None else 110
+    payload[3] = int(fresh1) if fresh1 is not None else 110
+    payload[4] = int(grey1) if grey1 is not None else 110
+    payload[5] = int(black1) if black1 is not None else 110
+    payload[6] = int(fresh2) if fresh2 is not None else 110
+    payload[7] = int(grey2) if grey2 is not None else 110
+    payload[8] = int(black2) if black2 is not None else 110
+    payload[9] = int(galley) if galley is not None else 110
+    payload[10] = int(lpg) if lpg is not None else 110
 
     payload[11] = min(max(int(battery_v * 10), 0), 0xff)
 
@@ -342,18 +447,20 @@ def build_garnet(fresh1, grey1, black1, fresh2, grey2, black2, galley, lpg, batt
     payload[13] = 0x00  # reserved
     return bytes(payload)
 
-def build_garnet_soul_example(_seqnr):
+def build_garnet_soul_example(_seqnr, values=None):
     """Build example Garnet Soul sensor reading."""
+    values = example_values('garnet_soul', values or {})
     payload = build_garnet(
-        fresh1=22.5,
-        grey1=45.0,
-        black1=None,
-        fresh2=None,
-        grey2=None,
-        black2=None,
-        galley=None,
-        lpg=None,
-        battery_v=13.6
+        serial=values['serial'],
+        fresh1=values['fresh1'],
+        grey1=values['grey1'],
+        black1=values['black1'],
+        fresh2=values['fresh2'],
+        grey2=values['grey2'],
+        black2=values['black2'],
+        galley=values['galley'],
+        lpg=values['lpg'],
+        battery_v=values['battery_v']
     )
     return {
         'sensor_mac': 'AA:BB:CC:DD:EE:01',
@@ -540,7 +647,13 @@ def send_post_raw(http_poster, url, sensor_mac, mfg_id, payload_hex,
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Send BLE data via UDP')
+    value_fields = '\n'.join(
+        f"  {example}: {', '.join(fields)}"
+        for example, fields in EXAMPLE_DEFAULTS.items())
+    parser = argparse.ArgumentParser(
+        description='Send BLE data via UDP',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=f'Available --values fields:\n{value_fields}')
     parser.add_argument('--host', default='127.0.0.1',
                         help='Target host (UDP socket host or GX host for POST, default: 127.0.0.1)')
     parser.add_argument('--port', type=int, default=18542,
@@ -570,6 +683,9 @@ def main():
     parser.add_argument('--name', type=str, default=None, help='Device name')
     parser.add_argument('--example', choices=['ruuvi', 'ruuvi-air', 'solarsense', 'garnet_soul'],
                         help='Send example data')
+    parser.add_argument('--values', metavar='FIELD:VALUE,...',
+                        help=('Comma-separated overrides for --example; unspecified '
+                              'fields keep defaults; use --seqnr for sequence/nonce.'))
     parser.add_argument('--rssi', type=int, help='RSSI value (-127 to 126)')
     parser.add_argument('--gw-mac', default=None, help='Gateway MAC address')
     parser.add_argument('--seqnr', type=int, default=0, help='Sequence number')
@@ -581,6 +697,11 @@ def main():
                         help='Interval between packets in seconds')
 
     args = parser.parse_args()
+
+    try:
+        values = parse_example_values(args.values, args.example) if args.values is not None else {}
+    except ValueError as e:
+        parser.error(str(e))
 
     # Handle --create-token action
     if args.create_token is not None:
@@ -620,28 +741,28 @@ def main():
         def f(s):
             send_example(sock, addr, args.transport, post_url, args.packet_version,
                          args.gw_mac, http_poster,
-                         build_ruuvi_example(s), name_override=name)
+                         build_ruuvi_example(s, values), name_override=name)
     elif args.example == 'ruuvi-air':
         interval = args.interval if args.interval is not None else 1.0
         seqnr_repeat = args.seqnr_repeat if args.seqnr_repeat is not None else 1
         def f(s):
             send_example(sock, addr, args.transport, post_url, args.packet_version,
                          args.gw_mac, http_poster,
-                         build_ruuvi_air_example(s), name_override=name)
+                         build_ruuvi_air_example(s, values), name_override=name)
     elif args.example == 'solarsense':
         interval = args.interval if args.interval is not None else 0.16
         seqnr_repeat = args.seqnr_repeat if args.seqnr_repeat is not None else 7
         def f(s):
             send_example(sock, addr, args.transport, post_url, args.packet_version,
                          args.gw_mac, http_poster,
-                         build_solarsense_example(s), name_override=name)
+                         build_solarsense_example(s, values), name_override=name)
     elif args.example == 'garnet_soul':
         interval = args.interval if args.interval is not None else 0.125
         seqnr_repeat = args.seqnr_repeat if args.seqnr_repeat is not None else 1
         def f(s):
             send_example(sock, addr, args.transport, post_url, args.packet_version,
                          args.gw_mac, http_poster,
-                         build_garnet_soul_example(s), name_override=name)
+                         build_garnet_soul_example(s, values), name_override=name)
     elif args.mfg_id and args.mfg_data:
         interval = args.interval if args.interval is not None else 1.0
         seqnr_repeat = args.seqnr_repeat if args.seqnr_repeat is not None else 1
@@ -664,6 +785,11 @@ def main():
         print("    ./ble-socket-test.py --example ruuvi --packet-version 2")
         print("  Send Ruuvi Air example:")
         print("    ./ble-socket-test.py --example ruuvi-air")
+        print("  Override example fields (unspecified fields keep their defaults):")
+        print("    ./ble-socket-test.py --example ruuvi --values temp_c:19.5,humidity_pct:40")
+        print("    ./ble-socket-test.py --example ruuvi-air --values pm25_ugm3:12.5,co2_ppm:800")
+        print("    ./ble-socket-test.py --example solarsense --values power_w:3000,yield_kwh:7.2")
+        print("    ./ble-socket-test.py --example garnet_soul --values fresh1:60,grey1:30")
         print("  Post Ruuvi example to GX over HTTP:")
         print("    ./ble-socket-test.py  --example ruuvi --transport http --host 192.168.1.50")
         print("  Create a token for use with --token:")
